@@ -1,0 +1,73 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Validate API URL
+        run: |
+          if [ -z "$API_BASE_URL" ]; then
+            echo "Set the API_BASE_URL repository variable in GitHub Settings."
+            exit 1
+          fi
+          case "$API_BASE_URL" in
+            https://*) ;;
+            *) echo "API_BASE_URL must use HTTPS."; exit 1 ;;
+          esac
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Generate Android project
+        working-directory: flutter_client
+        run: flutter create --platforms=android --project-name=ku_confession .
+
+      - name: Add Android permissions
+        working-directory: flutter_client
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          content = manifest.read_text()
+          permissions = [
+              '    <uses-permission android:name="android.permission.INTERNET" />',
+              '    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
+          ]
+          missing = [line for line in permissions if line.split('"')[1] not in content]
+          if missing:
+              content = content.replace("<application", "\n".join(missing) + "\n    <application", 1)
+              manifest.write_text(content)
+          PY
+
+      - name: Get Flutter packages
+        working-directory: flutter_client
+        run: flutter pub get
+
+      - name: Build release APK
+        working-directory: flutter_client
+        run: flutter build apk --release --dart-define=API_BASE_URL="$API_BASE_URL"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ku-confession-apk
+          path: flutter_client/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
